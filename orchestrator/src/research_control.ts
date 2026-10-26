@@ -71,6 +71,31 @@ export function updateResearchControl(dataRoot: string, runId: string, token: st
   writeJson(controlPath(dataRoot, runId, "owner.json"), { ...record, state,
     finished_at: state === "running" || state === "starting" ? null : new Date().toISOString() });
 }
+/** worker 多久没动静就算「肯定没人来收尾了」 */
+export const STALE_CONTROL_AFTER_MS = 20 * 60_000;
+
+/**
+ * 控制记录停在 running/starting、却很久没有任何动静 → 判定 worker 已经不在了，就地收尾。
+ *
+ * 🔴 不收尾的话，界面会**永远**显示「正在取消」：worker 崩了没人写 finished_at，
+ *    而 listRuns / researchStatus 看到 `decision=cancel` + `finished_at=null` 就一直算成 cancelling。
+ *    2026-10-26 现场：10-24 20:19 那次运行已经挂了 2 天，还挂着「正在取消」，点也点不掉。
+ *
+ * @param idleMs 这个 run 最后一次有动静是多久以前（events / manifest / 目录的 mtime）。
+ *   null = 不知道，那就不动它 —— 宁可让它多挂一会儿，也不要误杀一个还在跑的运行。
+ */
+export function settleStaleResearch(dataRoot: string, runId: string, idleMs: number | null,
+                                    control?: ResearchControl | null): ResearchControl | null {
+  const record = control === undefined ? readResearchControl(dataRoot, runId) : control;
+  if (!record || record.finished_at) return record;
+  if (record.state !== "running" && record.state !== "starting") return record;
+  if (idleMs === null || idleMs < STALE_CONTROL_AFTER_MS) return record;
+  // 用户点过取消 → 已取消；否则就是这个 worker 死了 → 失败
+  const state = researchDecision(dataRoot, runId) === "cancel" ? "cancelled" : "failed";
+  updateResearchControl(dataRoot, runId, record.token, state);
+  return readResearchControl(dataRoot, runId);
+}
+
 export function researchDecision(dataRoot: string, runId: string): "cancel" | "finalize" | null {
   const file = controlPath(dataRoot, runId, "decision");
   let fd: number;

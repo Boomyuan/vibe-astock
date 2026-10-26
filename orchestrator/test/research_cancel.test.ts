@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { reserveResearch, requestResearchCancellation, researchCancellationRequested, readResearchControl, updateResearchControl, watchResearchCancellation } from "../src/research_control.ts";
 import { runResearchProcess } from "../src/research_process.ts";
 import { LocalAgentError, runLocalAgent } from "../src/local_agent_runtime.ts";
-import { researchStatus, cancelResearch, startResearch, type ServiceContext } from "../src/service.ts";
+import { researchStatus, cancelResearch, listRuns, startResearch, type ServiceContext } from "../src/service.ts";
 import { runFetchScripts, type Ledger } from "../src/fetchrun.ts";
 import { makeConfig } from "../src/config.ts";
 import "../src/finance/register.ts";
@@ -188,4 +188,62 @@ finally{watch.close();}`);
     assert.equal(await closed, 0, stderr);
     await waitUntil(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
   } finally { child.kill("SIGKILL"); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---------------- 僵死运行：worker 崩了没人收尾（2026-10-26 现场） ----------------
+test("控制记录停在 running 且很久没动静：按用户决定就地收尾，不再永远显示「正在取消」", async () => {
+  const { settleStaleResearch, STALE_CONTROL_AFTER_MS } = await import("../src/research_control.ts");
+  const root = fresh();
+  try {
+    // 用户点过取消、worker 已经死了两天
+    const rec = reserveResearch(root, "stuck-cancel");
+    updateResearchControl(root, "stuck-cancel", rec.token, "running");
+    requestResearchCancellation(root, "stuck-cancel");
+    assert.equal(readResearchControl(root, "stuck-cancel")!.finished_at, null, "前提：还没人收尾");
+
+    // 刚挂起没多久：不许动它（宁可多挂一会儿，也不误杀还在跑的）
+    assert.equal(settleStaleResearch(root, "stuck-cancel", 60_000)!.finished_at, null);
+    // 超过阈值：判定 worker 已死 → 用户点过取消就是「已取消」
+    const settled = settleStaleResearch(root, "stuck-cancel", STALE_CONTROL_AFTER_MS + 1)!;
+    assert.equal(settled.state, "cancelled");
+    assert.ok(settled.finished_at, "收尾必须写 finished_at，否则界面还是「正在取消」");
+
+    // 没点过取消的：worker 死了就是失败
+    const rec2 = reserveResearch(root, "stuck-failed");
+    updateResearchControl(root, "stuck-failed", rec2.token, "running");
+    assert.equal(settleStaleResearch(root, "stuck-failed", STALE_CONTROL_AFTER_MS + 1)!.state, "failed");
+
+    // 不知道多久没动静：不动
+    const rec3 = reserveResearch(root, "stuck-unknown");
+    updateResearchControl(root, "stuck-unknown", rec3.token, "running");
+    assert.equal(settleStaleResearch(root, "stuck-unknown", null)!.finished_at, null);
+
+    // 已经收过尾的：不再改
+    const done = readResearchControl(root, "stuck-cancel")!;
+    assert.deepEqual(settleStaleResearch(root, "stuck-cancel", 10 * STALE_CONTROL_AFTER_MS), done);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("运行列表遇到僵死的 control：显示已取消/失败，而不是一直「正在取消」", () => {
+  const root = fresh();
+  try {
+    const runDir = path.join(root, "runs", "stuck-run");
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, "manifest.json"), JSON.stringify({
+      run_id: "stuck-run", symbol: "002724", market: "CN", status: "running", started_at: "2026-10-24T20:19:48+08:00", finished_at: null, stages: [],
+    }));
+    // 整个运行目录做旧：两天前（manifest / events / 目录三者都是心跳信号，要一起做旧）
+    const old = new Date(Date.now() - 2 * 24 * 3600_000);
+    fs.writeFileSync(path.join(runDir, "events.jsonl"), "{}\n");
+    for (const f of ["events.jsonl", "manifest.json"]) fs.utimesSync(path.join(runDir, f), old, old);
+    fs.utimesSync(runDir, old, old);
+    const rec = reserveResearch(root, "stuck-run");
+    updateResearchControl(root, "stuck-run", rec.token, "running");
+    requestResearchCancellation(root, "stuck-run");
+
+    const ctx = { repoRoot: process.cwd(), dataRoot: root, python: "python", node: process.execPath } as ServiceContext;
+    const row = listRuns(ctx, 10).find((r) => r.run_id === "stuck-run")!;
+    assert.equal(row.status, "cancelled", "两天没动静 + 点过取消 → 已取消");
+    assert.ok(row.finished_at, "收尾时间要回填");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

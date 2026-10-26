@@ -6,7 +6,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
-import { readResearchControl, removeResearchControl, reserveResearch, updateResearchControl, requestResearchCancellation, researchDecision, ResearchControlError, type ResearchControl } from "./research_control.ts";
+import { readResearchControl, removeResearchControl, reserveResearch, updateResearchControl, requestResearchCancellation, researchDecision, ResearchControlError, type ResearchControl, settleStaleResearch } from "./research_control.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -568,9 +568,24 @@ function runDirOf(ctx: ServiceContext, runId: unknown): { id: string; dir: strin
   return { id, dir: safePath(ctx, "runs", id) };
 }
 
+/**
+ * 这个 run 最后一次有动静是多久以前（毫秒）。取 events / manifest / 目录三者最新的 mtime ——
+ * 目录 mtime 会在写入新的 raw 文件时变化，正好覆盖「取数中但还没写事件」的窗口。
+ */
+function runIdleMs(runDir: string): number | null {
+  let newest = 0;
+  for (const f of ["events.jsonl", "manifest.json"]) {
+    try { newest = Math.max(newest, fs.statSync(path.join(runDir, f)).mtimeMs); } catch { /* 缺就跳过 */ }
+  }
+  try { newest = Math.max(newest, fs.statSync(runDir).mtimeMs); } catch { return newest ? Date.now() - newest : null; }
+  return newest ? Date.now() - newest : null;
+}
+
 export function researchStatus(ctx: ServiceContext, runId: string, lastEvents = 8): RunStatus {
   const { id, dir: runDir } = runDirOf(ctx, runId);
-  const control = readResearchControl(ctx.dataRoot, id);
+  // 控制记录停在 running 且很久没动静 → 就地收尾，否则界面永远显示「正在取消」
+  let control = readResearchControl(ctx.dataRoot, id);
+  try { control = settleStaleResearch(ctx.dataRoot, id, runIdleMs(runDir), control); } catch { /* 收尾失败不影响读取 */ }
   const decision = control && !control.finished_at ? researchDecision(ctx.dataRoot, id) : null;
   const controlStatus = control?.finished_at ? control.state : decision === "cancel" ? "cancelling" : decision === "finalize" ? "finalizing" : control ? "running" : null;
   if (!fs.existsSync(runDir)) return { run_id: id, exists: !!control, status: controlStatus, exit_code: control?.finished_at ? 3 : null, stages: [], evidence_count: null, calculation_count: null, finished_at: control?.finished_at ?? null, last_events: [], report: false, viewer: null };
@@ -782,7 +797,9 @@ export function listRuns(ctx: ServiceContext, limit = 50): { run_id: string; sta
     let controlStatus: string | null = null;
     let controlFinished: string | null = null;
     try {
-      const control = readResearchControl(ctx.dataRoot, d);
+      // 🔴 先收尾僵死的：worker 崩了没人写 finished_at，否则这里会永远算出 cancelling
+      let control = readResearchControl(ctx.dataRoot, d);
+      control = settleStaleResearch(ctx.dataRoot, d, runIdleMs(path.join(root, d)), control);
       const decision = control && !control.finished_at ? researchDecision(ctx.dataRoot, d) : null;
       controlStatus = control ? (control.finished_at ? control.state : decision === "cancel" ? "cancelling" : decision === "finalize" ? "finalizing" : "running") : null;
       controlFinished = control?.finished_at ?? null;
