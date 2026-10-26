@@ -83,6 +83,37 @@ def src_ths(digits, market, out_dir, timeout, res):
     res["used_sources"].append("ths")
 
 
+def coverage_note(digits: str, timeout: int) -> str:
+    """两个源都空时,查一次**不限时间窗**的研报库,说清"是没人跟"还是"源挂了"。
+
+    🔴 原来只报「研报列表为空」,读的人分不清是这只票没人覆盖,还是接口抽风 ——
+       而这两件事的处理方式完全不同(前者该换降级口径,后者重跑就行)。
+       研报库是全历史的:拿到最近一篇的日期,就能一句话说清。
+    返回一句人话;查不到就返回空串,不编。
+    """
+    try:
+        r = em_get("https://reportapi.eastmoney.com/report/list",
+                   params={"industryCode": "*", "pageSize": 1, "industry": "*", "rating": "*", "ratingChange": "*",
+                           "beginTime": "2010-01-01", "endTime": f"{datetime.now(TZ_SH).year + 1}-12-31",
+                           "pageNo": 1, "fields": "", "qType": 0, "orgCode": "", "code": digits, "rcode": ""},
+                   timeout=timeout)
+        items = (r.json() or {}).get("data") or []
+    except Exception:  # noqa: BLE001 — 诊断失败不影响主结论
+        return ""
+    if not items:
+        return "研报库里一条记录都没有(2010 年起)"
+    last = str(items[0].get("publishDate") or "")[:10]
+    org = str(items[0].get("orgSName") or "")
+    if not last:
+        return ""
+    try:
+        months = (datetime.now(TZ_SH).date() - datetime.strptime(last, "%Y-%m-%d").date()).days // 30
+    except ValueError:
+        return f"最近一份研报:{last}{(' ' + org) if org else ''}"
+    gap = f"已 {months} 个月无新覆盖" if months >= 1 else "近一个月内还有研报"
+    return f"最近一份研报:{last}{(' ' + org) if org else ''},{gap}"
+
+
 def src_em_reports(digits, market, out_dir, timeout, res, max_reports: int = 20):
     today = datetime.now(TZ_SH).date()
     r = em_get("https://reportapi.eastmoney.com/report/list",
@@ -136,6 +167,12 @@ def main() -> None:
             break
         except Exception as e:  # noqa: BLE001
             record_error(res, name, "estimates", e)
+    if res["status"] == "failed":
+        # 两个源都空:补一句覆盖度诊断,让读的人分得清「没人跟」和「源挂了」
+        note = coverage_note(digits, args.timeout)
+        if note:
+            res["extra"]["coverage"] = note
+            record_error(res, "coverage", "reportapi/report/list", ValueError(note))
     res["extra"]["provenance"] = lib_versions("pandas", "lxml")
     finish(res, args.out_dir)
 
