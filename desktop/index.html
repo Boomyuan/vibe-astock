@@ -6,6 +6,11 @@
     <!-- 占位:真正的标题由组装根按注册进来的垂类品牌名写入(见 main.tsx)。
          🔴 别在这里写死栏目名 —— 这是 Core 的壳,换个行业不该改它。 -->
     <title>Vibe AStock</title>
+    <!-- 封面：assets/brand/cover.jpg 经 scripts/brand/build_cover_images.py 裁出的公开副本。
+         图标用 1:1 的头像块，分享缩略图用通栏横图 —— 两者都不是原竖图（缩成方片会只剩中间一条）。 -->
+    <meta property="og:image" content="/cover-wide.jpg" />
+    <link rel="icon" type="image/png" href="/icon-cover.png" />
+    <link rel="apple-touch-icon" href="/icon-cover.png" />
     <!-- 首帧就按上次选择上色,避免深色用户先闪一下白屏(令牌默认是浅色) -->
     <script>
       try {

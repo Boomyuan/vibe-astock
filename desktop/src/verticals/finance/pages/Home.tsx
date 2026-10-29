@@ -3,6 +3,7 @@ import { ArrowUpRight } from "lucide-react";
 import { FinanceHomeAgent } from "@/components/ui/FinanceAiDock";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { HomeDashboard } from "@/components/HomeDashboard";
+import { HomeCover } from "@/components/ui/HomeCover";
 import { HOME_FEATURE_GROUPS } from "@/lib/homeFeatures";
 import { PRODUCT_NAME } from "@/lib/brand";
 
@@ -14,9 +15,10 @@ export function Home() {
   return (
     <div>
       <h1 className="sr-only">{PRODUCT_NAME} 研究工作台</h1>
+      <HomeCover />
       <HomeDashboard />
       <FinanceHomeAgent />
-      <section id="home-features" className="mt-5" aria-labelledby="feature-heading">
+      <section id="home-features" className="mt-5 scroll-mt-4" aria-labelledby="feature-heading">
         <div className="mb-3 flex items-end justify-between gap-4">
           <div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-primary">Workbench</p><h2 id="feature-heading" className="mt-1 text-lg font-bold">研究工具，一站直达</h2></div>
           <span className="text-xs text-muted-foreground">常用功能</span>

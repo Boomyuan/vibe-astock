@@ -64,6 +64,12 @@ export interface ScheduledJobDef {
   /** 默认时刻 HH:MM(计划时区),用户可改 */
   at: string;
   defaultEnabled: boolean;
+  /**
+   * 不看当天的开门判定,每天都跑(周末、节假日也跑)。
+   * 🔴 只有「内容本身就是按天算的」任务才配这个(比如早报:周末也要给下周一的准备);
+   *    需要盘中/收盘数据的任务必须留给 gate —— 休市日没有当天的盘面。
+   */
+  everyDay?: boolean;
   run(job: JobContext): Promise<JobResult>;
 }
 
@@ -750,29 +756,32 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
     });
     report.due = due.map((j) => j.id);
     if (!due.length) return report;
-    const gate = await gateFor(ctx, def, day, now);
-    report.gate = gate;
-    if (gate.status === "unavailable") {
+    // 🔴 门判定只作用于「要看当天盘面」的任务；everyDay 的任务(早报)休市日照跑。
+    //    以前门一关就整体 return，早报在周末会静默消失。
+    const gated = due.filter((j) => !j.everyDay);
+    const gate = gated.length ? await gateFor(ctx, def, day, now) : null;
+    if (gate) report.gate = gate;
+    const skippedByGate = new Set<string>();
+    if (gate?.status === "unavailable") {
       const fresh = loadState(ctx.dataRoot);
       await mutateState(ctx.dataRoot, (s) => {
-        for (const j of due) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), status: "blocked", note: `今天还没运行:${gate.reason}(15 分钟后再试)` };
+        for (const j of gated) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), status: "blocked", note: `今天还没运行:${gate.reason}(15 分钟后再试)` };
         s.gate_notice_day = day;
       });
       if (fresh.gate_notice_day !== day) {
         await addInbox(ctx.dataRoot, [{ id: newId(), at: now.toISOString(), job: "", job_label: "定时任务", title: "今天的定时任务暂时没运行",
           lines: [gate.reason, "判断不了今天该不该运行时不运行,15 分钟后会再试一次;一直取不到就整天不推。"], read: false, kind: "notice" }]);
       }
-      for (const j of due) report.ran.push({ id: j.id, status: "blocked", note: gate.reason });
-      return report;
-    }
-    if (gate.status === "closed") {
+      for (const j of gated) { skippedByGate.add(j.id); report.ran.push({ id: j.id, status: "blocked", note: gate.reason }); }
+    } else if (gate?.status === "closed") {
       await mutateState(ctx.dataRoot, (s) => {
-        for (const j of due) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), last_day: day, status: "skipped", note: `今天不运行:${gate.reason}` };
+        for (const j of gated) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), last_day: day, status: "skipped", note: `今天不运行:${gate.reason}` };
       });
-      for (const j of due) report.ran.push({ id: j.id, status: "skipped", note: gate.reason });
-      return report;
+      for (const j of gated) { skippedByGate.add(j.id); report.ran.push({ id: j.id, status: "skipped", note: gate.reason }); }
     }
-    for (const [i, j] of due.entries()) {
+    const runnable = due.filter((j) => !skippedByGate.has(j.id));
+    if (!runnable.length) return report;
+    for (const [i, j] of runnable.entries()) {
       lock.touch();
       // 前面的任务可能跑了几分钟:每个任务按它开始的时刻算(测试传了 now 就用 now)。
       // 🔴 开市判定和到点条件都是按开拍那一刻算的:队列跑过了午夜(或时钟跳到别的日期)就停,
@@ -780,7 +789,7 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
       const at = clock();
       const c = localClock(at, def.timeZone);
       if (c.day !== day) {
-        for (const rest of due.slice(i)) report.ran.push({ id: rest.id, status: "deferred", note: `已经到了 ${c.day},留给下一拍按新的一天重新判断` });
+        for (const rest of runnable.slice(i)) report.ran.push({ id: rest.id, status: "deferred", note: `已经到了 ${c.day},留给下一拍按新的一天重新判断` });
         break;
       }
       if (jobAt(settings, j) > c.hm) { report.ran.push({ id: j.id, status: "deferred", note: "时钟往回调了,还没到点" }); continue; }

@@ -297,6 +297,147 @@ async function watchChanges(j: JobContext): Promise<JobResult> {
   };
 }
 
+// ---------------------------------------------------------------- 早报(每天 08:30)
+
+const MORNING_US = ["usDJI", "usIXIC", "usINX"] as const;
+const MORNING_US_NAME: Record<string, string> = { usDJI: "道指", usIXIC: "纳指", usINX: "标普500" };
+
+/** 一条板块资金流的摘要:主力净额前 n 名 */
+function topBoards(env: unknown, n = 3): { name: string; pct: number; net: number }[] {
+  return rowsOf(env)
+    .map((r) => ({ name: String(r.f.name?.value ?? r.key), pct: numOf(r.f.change_pct?.value) ?? 0, net: numOf(r.f.main_net?.value) ?? 0 }))
+    .filter((x) => x.name)
+    .sort((a, b) => b.net - a.net)
+    .slice(0, n);
+}
+
+/**
+ * 早报:**信息采集 + 信息评价**。
+ *
+ * 采集:隔夜外盘、上一交易日情绪读数、板块资金流。
+ * 评价:按规则给出「信息总结」和「操作提示」—— 🔴 提示的是**看什么、核什么**,
+ *   不是买卖指令;规则是写死的,可复现,不调模型(调模型会把每条推送变成一次不可复现的开销)。
+ * 🔴 `everyDay: true`:周末也要推,给的是「下周一怎么开局」,所以「上一交易日」靠日历算,不按今天算。
+ */
+export async function morningBrief(j: JobContext): Promise<JobResult> {
+  const get = (endpoint: string, extra: { symbol?: string; args?: Record<string, unknown> } = {}) =>
+    fetchEndpoint(j.ctx, { endpoint, ...extra, consistency: { mode: "fresh" }, signal: j.signal }).catch((e: unknown) => {
+      if (j.signal.aborted) throw e;
+      return { envelope: { status: "failed", reason: e instanceof Error ? e.message.slice(0, 80) : "没取到" }, out_dir: "" };
+    });
+  const ok = (env: unknown) => (env as { status?: string } | undefined)?.status !== "failed";
+
+  const cal = await get("fetch_trade_calendar", { symbol: "300308" });
+  const facts = ok(cal.envelope) ? calendarFromEnvelope(cal.envelope as never) : null;
+  // 今天之前最近的那个交易日:交易日 08:30 时是昨天,周一早上是上周五
+  const prev = !facts ? null
+    : facts.last_trading_day < j.day ? facts.last_trading_day
+    : facts.previous_trading_day < j.day ? facts.previous_trading_day : null;
+
+  const [us, a50, fx, daily, ind, con] = await Promise.all([
+    get("tx_quotes_batch", { args: { codes: [...MORNING_US] } }),
+    get("a50_futures"),
+    get("fx_rates"),
+    prev ? get("cn_shortline_daily", { args: { date: prev } })
+      : Promise.resolve({ envelope: { status: "failed", reason: "交易日历没取到,不知道上一交易日是哪天" }, out_dir: "" }),
+    get("em_board_fund_flow", { args: { board_type: "industry", period: "today", top_n: 10 } }),
+    get("em_board_fund_flow", { args: { board_type: "concept", period: "today", top_n: 10 } }),
+  ]);
+
+  const lines: string[] = [];
+  const gaps: string[] = [];
+
+  // ① 隔夜外盘
+  const usParts = MORNING_US.map((code) => {
+    const e = evs(us.envelope).find((x) => x.record_key === code && x.field === "change_pct");
+    const v = numOf(e?.value);
+    return v === null ? null : `${MORNING_US_NAME[code]} ${pct(v)}`;
+  }).filter((x): x is string => !!x);
+  const a50v = scalarOf(a50.envelope, "change_pct");
+  const fxv = scalarOf(fx.envelope, "usdcny");
+  lines.push(`【隔夜】${usParts.length ? usParts.join(" · ") : "外盘没取到"}`
+    + (a50v !== null ? ` ｜ A50 ${pct(a50v)}` : "") + (fxv !== null ? ` ｜ 美元兑人民币 ${fxv.toFixed(4)}` : ""));
+  if (!usParts.length) gaps.push(`外盘:${failedNote(us.envelope) || "没取到"}`);
+
+  // ② 上一交易日情绪
+  const lu = scalarOf(daily.envelope, "limit_up_count");
+  const hb = scalarOf(daily.envelope, "ladder_highest");
+  const br = scalarOf(daily.envelope, "broken_rate");
+  const me = scalarOf(daily.envelope, "money_effect_median_ret");
+  const p12 = scalarOf(daily.envelope, "promotion_rate");
+  if (lu !== null || hb !== null) {
+    lines.push(`【${prev ?? "上一交易日"}】涨停 ${lu ?? "—"} 家 ｜ 最高 ${hb ?? "—"} 板 ｜ 炸板率 ${br === null ? "—" : (br * 100).toFixed(0) + "%"}`
+      + ` ｜ 赚钱效应 ${me === null ? "—" : pct(me)} ｜ 1进2 ${p12 === null ? "—" : (p12 * 100).toFixed(0) + "%"}`);
+  } else {
+    gaps.push(`情绪读数:${failedNote(daily.envelope) || "没取到"}`);
+  }
+
+  // ③ 板块资金流
+  const indTop = topBoards(ind.envelope);
+  const conTop = topBoards(con.envelope);
+  if (indTop.length) lines.push(`【行业净流入前三】${indTop.map((x) => `${x.name} ${yi(x.net)}(${pct(x.pct)})`).join("、")}`);
+  if (conTop.length) lines.push(`【概念净流入前三】${conTop.map((x) => `${x.name} ${yi(x.net)}(${pct(x.pct)})`).join("、")}`);
+  if (!indTop.length && !conTop.length) gaps.push(`板块资金流:${failedNote(ind.envelope) || "没取到"}`);
+
+  // ④ 昨日连板梯队 + 它们的隔夜公告(公告比盘口先反应)
+  const lad = prev ? await get("cn_shortline_board_ladder", { args: { date: prev } }) : null;
+  // 一条 ladder_stock 长这样:上海九百（600838）｜4板｜首封 092501｜开板 1 次｜商贸零售+商业地产
+  const ladderStocks = lad ? evs(lad.envelope).filter((e) => e.field === "ladder_stock" && typeof e.value === "string").map((e) => {
+    const t = String(e.value);
+    const m = /^(.+?)（(\d{6})）｜(\d+)板｜/.exec(t);
+    const themes = t.split("｜").slice(4).join("｜").split("+").filter(Boolean).slice(0, 2).join("+");
+    return m ? { name: m[1]!, code: m[2]!, boards: Number(m[3]), themes } : null;
+  }).filter((x): x is { name: string; code: string; boards: number; themes: string } => !!x) : [];
+  if (ladderStocks.length) {
+    const twoPlus = ladderStocks.filter((x) => x.boards >= 2).sort((a, b) => b.boards - a.boards);
+    lines.push(`【昨日连板】${twoPlus.length
+      ? twoPlus.slice(0, 8).map((x) => `${x.name} ${x.boards}板${x.themes ? `(${x.themes})` : ""}`).join("、")
+      : "没有 2 板以上"}`);
+    // 只看 2 板以上的隔夜公告:数量可控,且这才是「今天要接的那批」
+    const anns: string[] = [];
+    const annGaps: string[] = [];
+    for (const s2 of twoPlus.slice(0, 5)) {
+      const r = await get("fetch_announcements", { symbol: s2.code });
+      const since = prev ?? j.day;
+      const titles = evs(r.envelope)
+        .filter((e) => e.field === "announcement_title" && typeof e.value === "string" && (e.period ?? "") >= since)
+        .map((e) => `${s2.name}:${String(e.value).slice(0, 26)}`);
+      if (!ok(r.envelope)) annGaps.push(s2.name);
+      anns.push(...titles.slice(0, 2));
+    }
+    if (anns.length) lines.push(`【隔夜公告】${anns.slice(0, 5).join("；")}`);
+    if (annGaps.length) gaps.push(`公告:${annGaps.slice(0, 3).join("、")}没取到`);
+  } else if (lad) {
+    gaps.push(`连板梯队:${failedNote(lad.envelope) || "没取到"}`);
+  }
+
+  // ⑤ 信息总结(规则)
+  const sum: string[] = [];
+  if (br !== null && br >= 0.4) sum.push(`炸板率 ${(br * 100).toFixed(0)}%，封板质量偏差：昨天封住的今天未必接得住`);
+  if (br !== null && br < 0.25) sum.push(`炸板率 ${(br * 100).toFixed(0)}%，封板质量好：情绪没有明显退潮`);
+  if (p12 !== null && p12 >= 0.3) sum.push(`1进2 有 ${(p12 * 100).toFixed(0)}%，低位接力还在，二板不是坑`);
+  if (p12 !== null && p12 < 0.15) sum.push(`1进2 只有 ${(p12 * 100).toFixed(0)}%，接力弱：昨天的首板今天多半是一日游`);
+  if (usParts.length && (numOf(evs(us.envelope).find((x) => x.record_key === "usIXIC" && x.field === "change_pct")?.value) ?? 0) <= -1.5) {
+    sum.push("纳指跌超 1.5%，外盘偏弱：开盘先看缺口能不能补");
+  }
+  if (indTop.length && indTop[0]!.net > 0) sum.push(`昨天最有钱进的是「${indTop[0]!.name}」，今天看它开盘的承接`);
+  if (!sum.length) sum.push("昨天没有出现明显的情绪拐点，按原节奏看");
+
+  // ⑥ 操作提示(规则；说的是「看什么」,不是买卖)
+  const todo: string[] = [];
+  todo.push(hb !== null && hb >= 3 ? `先看最高 ${hb} 板那只：它断了，情绪高度就没了` : "先看昨天的连板有没有人接：接不住就是一日游");
+  if (indTop.length) todo.push(`盯「${indTop.map((x) => x.name).join("、")}」这三个方向的开盘承接，有钱进的地方才有延续`);
+  if (br !== null && br >= 0.4) todo.push("炸板率高，高开的别追，等回踩确认");
+  if (todo.length < 3) todo.push("核一下自选里有没有昨晚发公告的，公告比盘口先反应");
+
+  lines.push("【总结】" + sum.slice(0, 3).map((x, i) => `${i + 1}. ${x}`).join(" "));
+  lines.push("【操作提示】" + todo.slice(0, 3).map((x, i) => `${i + 1}. ${x}`).join(" "));
+  lines.push("以上按规则生成，是观察清单，不是买卖建议。");
+  if (gaps.length) lines.push("缺口：" + gaps.join("；"));
+
+  return { messages: [{ title: `早报 · ${j.day}`, lines, link: "/shortline", dedupeKey: `morning_brief:${j.day}` }] };
+}
+
 export const FINANCE_SCHEDULE: ScheduleDef = {
   timeZone: SCHEDULE_TZ,
   gateNote: "按北京时间,只在 A 股交易日运行(周末、节假日不跑);交易日历取不到时当天不运行,并在收件箱说明。",
@@ -305,6 +446,11 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
   // 动态导入:intraday.ts 反过来要用本文件的 pool / rowsOf,静态互相导入容易在加载顺序上出事
   beat: async (b) => (await import("./shortline/intraday.ts")).intradayBeat(b),
   jobs: [
+    {
+      id: "morning_brief", label: "早报", at: "08:30", defaultEnabled: true, everyDay: true,
+      description: "每天早上 8:30（周末和节假日也推）：隔夜外盘、上一交易日情绪读数、板块资金流前三，再按规则给出信息总结和操作提示。操作提示说的是「看什么、核什么」，不是买卖建议。",
+      run: morningBrief,
+    },
     {
       id: "shortline_premarket", label: "盘前提醒", at: "09:05", defaultEnabled: true,
       description: "集合竞价前:隔夜美股三大指数、A50 期指和美元兑人民币;前一交易日连板股(2 板及以上)的新公告标题、今天是否停牌、按交易所规则推算离严重异常波动较近的;今天申购和上市的新股。只列事实;设在上午、拖到 11:30 以后才补跑的不发。",
