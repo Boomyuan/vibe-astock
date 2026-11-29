@@ -21,7 +21,7 @@
 ```sh
 npm test --prefix desktop
 node --test --test-concurrency=1 orchestrator/test/*.test.ts
-python -m pytest calc/tests backtest/tests .agents/skills/data-access/scripts/tests -q
+python -m pytest calc/tests backtest/tests radar/tests .agents/skills/data-access/scripts/tests -q
 python -m mypy
 npm run typecheck --prefix orchestrator
 npm run build --prefix desktop

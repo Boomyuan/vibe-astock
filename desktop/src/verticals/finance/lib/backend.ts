@@ -445,6 +445,14 @@ export const backend = {
     call<T>("/view/shortline_intraday", { method: "POST", body: JSON.stringify({ action: "capture" }) }),
 
   /**
+   * 雷达(盘中实战):快讯 / 席位 / 庄股 / 牛熊四个视图。类型在 `radar/types.ts`;
+   * 后端见 orchestrator/src/finance/radar/。act(写动作)只认 POST。
+   */
+  callRadar: <T>(path: string, opts: { method?: string; body?: string; signal?: AbortSignal } = {}) => call<T>(path, opts),
+  radarFeedPoll: <T>(signal?: AbortSignal) =>
+    call<T>("/view/radar_feed", { method: "POST", signal, body: JSON.stringify({ action: "poll" }) }),
+
+  /**
    * 交易日志(个人交易数据,不进 AI):主视图一次给全(流水切成的交易、分组、风险与纪律、复查清单、模式卡、设置),
    * 写动作回来时带上新的主视图。最大浮盈浮亏、判断与执行归因、按入场日环境分组要取行情,各自单独一个视图。
    * 类型在 `journal.ts`;后端见 orchestrator/src/finance/journal/。

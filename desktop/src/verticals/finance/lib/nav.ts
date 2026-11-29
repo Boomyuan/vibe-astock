@@ -15,6 +15,8 @@
 export const NAV_ICONS = [
   "Home", "Swords", "Activity", "Flame", "Zap", "Gavel", "Radar", "Thermometer", "LayoutGrid", "CandlestickChart",
   "FlaskConical", "ListFilter", "Star", "Wallet", "CalendarDays", "Bell", "Library", "FileText", "NotebookPen", "Settings", "BookOpenCheck",
+  // 雷达(盘中实战)栏目 2026-11-29 加
+  "RadioTower", "Users", "Crosshair", "TrendingUp",
   // 各板块（sectors.json 的 icon 字段）
   "Bot", "Cpu", "MemoryStick", "Cable", "CircuitBoard", "Microchip", "BatteryFull", "Plane", "Car", "Pill",
   "UtilityPole", "Shield", "Atom", "Rocket", "Dna", "Pickaxe", "BrainCircuit", "Glasses", "BatteryCharging", "Database",
@@ -41,6 +43,13 @@ export const NAV_SECTIONS: NavSection[] = [
   { label: "盯盘", icon: "Zap", pages: [
     { to: "/watch", label: "实时动态", icon: "Zap" },
     { to: "/watch/intraday", label: "竞价与盘中", icon: "Gavel" },
+  ] },
+  // 「雷达」:盘中实战的四件工具(快讯 / 席位 / 庄股 / 牛熊),按每天的使用顺序放在盯盘之后、复盘之前(2026-11-29 加)
+  { label: "雷达", icon: "RadioTower", pages: [
+    { to: "/radar", label: "盘中快讯", icon: "RadioTower" },
+    { to: "/radar/seats", label: "席位雷达", icon: "Users" },
+    { to: "/radar/banker", label: "庄股扫描", icon: "Crosshair" },
+    { to: "/radar/regime", label: "牛熊周期", icon: "TrendingUp" },
   ] },
   { label: "复盘", icon: "Flame", pages: [
     { to: "/shortline", label: "情绪复盘", icon: "Flame" },

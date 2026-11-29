@@ -478,5 +478,11 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       // 箭头包一层:verdicts.ts 反过来引用本文件,直接写函数名在加载顺序颠倒时会读到未初始化的绑定
       run: (j) => verdictDue(j),
     },
+    {
+      id: "radar_seats", label: "席位雷达取数", at: "17:35", defaultEnabled: true,
+      description: "交易日收盘后:取当天龙虎榜的营业部明细做席位聚合(含席位库匹配),再把前几天还没算出次日溢价的日子补算(通达信盘后包当晚就有)。只落本机,不推送;上游 17:30 后才有数据,没出榜就下次再取。",
+      // 动态导入:radar/seats.ts 要用本文件的 pool / rowsOf,静态互相导入容易在加载顺序上出事
+      run: async (j) => (await import("./radar/seats.ts")).radarSeatsJob(j.ctx, j.day, j.signal),
+    },
   ],
 };

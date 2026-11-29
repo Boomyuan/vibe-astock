@@ -1,4 +1,4 @@
-# 数据源端点目录(registry v1.0.0,共 182 个)
+# 数据源端点目录(registry v1.0.0,共 186 个)
 
 由 `datasources/gen_catalog.py` 从 `registry.json` 生成,勿手改。调用方式:`.venv/bin/python .agents/skills/data-access/scripts/fetch_endpoint.py --endpoint <id> --symbol <代码> [--args '<JSON>'] --out-dir <运行目录>`;legacy 端点为 Phase 0 的独立脚本。合规级:cn-public = 国内公开网页接口;S = 官方政府数据;B = 非官方 / 个人研究;C = 仅个人研究(CBOE 条款);rss-public = 公开 RSS。
 symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = 美股 / 港股自动判别;raw = 原样透传(指数 / 关键词 / 期权标的);none = 不需要标的。
@@ -22,7 +22,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `st_stock_list` | ST / *ST 股票名单(沪深京) | CN | eastmoney | cn-public | none | - | 东财名单不可用时上游自动改用 baostock(只覆盖沪深,结果标 partial 并写明原因)。上游 a-stock-data §6 |
 | `em_main_business` | 主营构成(按行业 / 产品 / 地区;收入 / 占比 / 毛利率) | CN | eastmoney | cn-public | cn6 | profile:optional | 收入占比 / 毛利率是源给的小数(0.86 = 86%) |
 
-## 1 行情(11)
+## 1 行情(13)
 
 | id | 标题 | 市场 | 源 | 合规 | symbol_kind | 阶段 | 鉴权 / 备注 |
 |---|---|---|---|---|---|---|---|
@@ -34,6 +34,8 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `sina_adjust_factor` | 新浪复权因子(qfq / hfq) | CN | sina | cn-public | cn6 | - |  |
 | `bs_kline_qfq` | baostock 前复权日 K(OHLC + 成交量 + 换手 + 停牌标记;供 calc 读 raw 算筹码 / 指标) | CN | baostock | cn-public | cn6 | risk:optional | raw 为 extracted JSON {query, rows:[{date,open,high,low,close,volume,turn,tradestatus}]};calc 用 history_json(rows_path=rows, where tradestatus=1)读取 |
 | `tx_kline` | 腾讯 K 线(日 / 周 / 月前后复权 + 1~60 分钟;沪深个股 / ETF / 指数) | CN | tencent | cn-public | raw | - | 代码原样传:个股 600519,指数带前缀 sh000001(不带前缀的 000001 是平安银行);period=day/week/month/m1/m5/m15/m30/m60;日周月默认前复权、分钟只有不复权;科创板成交量是股、其余是手;没有成交额(要成交额用 tdx_daily_package);不支持北交所。替代 2026-09 起失效的通达信 K 线。上游 a-stock-data §1.2 |
+| `sina_kline_cn` | 新浪 A 股 / 北交所 K 线(日 / 周 / 月,不复权) | CN | sina | cn-public | cn6 | - | period=day/week/month(scale=240/1200/7200);count 最多 3000 根。🔴 **只有不复权**,成交量单位是股。北交所的备用源:东财 push2his 会整段掐连接(实测 RemoteDisconnected),新浪这条实测可用。要前复权仍走 em_kline |
+| `em_kline` | 东财 K 线(日 / 周 / 月前后复权,含成交额;北交所唯一可用来源) | CN | eastmoney | cn-public | cn6 | - | period=day/week/month;adjust=none/qfq/hfq;count 最多 3000 根。成交量单位是手,另带成交额(元)。🔴 北交所(920xxx / 43xxxx / 83xxxx)只有这条路:腾讯 K 线对北交所只返回最新 1 根、baostock 不支持。⚠️ 复权口径是东财自己的前复权,与沪深那条「新浪因子等比换算」不同,画图时要说清 |
 | `tdx_daily_package` | 通达信官网盘后包(某交易日全市场日线含成交额,沪深京) | CN | tdx | cn-public | none | - | HTTP 下载约 2.7MB 压缩包(不是失效的 TCP 行情命令);date 缺省 = 最近一个 17 点后已收盘的交易日;codes 缺省 = 主要指数(sh999999 上证 / sz399001 / sz399006 / sh000300 / sh000688 / bj899050),逗号分隔、可带 sh/sz/bj 前缀;全市场原表在 raw 压缩包里。个股成交量是股、指数为通达信原值。上游 a-stock-data §1.3 |
 | `tx_ticks` | 腾讯当日逐笔成交(沪深个股 / ETF,最近一个交易日) | CN | tencent | cn-public | cn6 | - | 替代 2026-09 起失效的通达信逐笔;一页 70 笔逐页翻到底;15:31 以后才核对盘后定价段(之前取到的标 partial);成交量是手(科创板也是);不支持北交所 / 指数。上游 a-stock-data §1.4 |
 | `bse_quote_backup` | 北交所官网行情快照(单只:开高低收 + 量额 + 五档) | CN | bse | cn-public | cn6 | - | 只接受北交所代码(920 / 4 / 8 开头);官网当前快照,trade_date 缺省 = 今天(交易日)或最近一个交易日,快照日期对不上时上游直接报错、不冒充别的日子;成交量是股。上游 a-stock-data §12 官方备胎 |
@@ -121,7 +123,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `cn_shortline_board_ladder` | 短线连板天梯(某天收盘时每个高度的涨停股:首封 / 末封时间、开板次数、封单、涨停原因;前一交易日低一档今天没接上的票去向 —— 炸板 / 跌停 / 没涨停及当天涨跌幅;每一档的晋级数) | CN | eastmoney+ths+calc | cn-public | none | - | 计算型端点:取数层确定性计算(非 calc DAG);信封 extra.result 是完整结构化结果、extra.text 是给模型读的文字版、extra.computation 记参数供复算。板位按东财连板数(反包票连板数是 1,标「N天M板」),晋级按昨天这一档的票今天还在涨停池里,与情绪四项同口径;最高标断板那一档今天没人也留一行。没接上的票当天涨跌幅先用定稿记录(东财昨日涨停池),缺了再看炸板 / 跌停池。涨停原因来源同 cn_shortline_themes,取不到时天梯照出、标 partial。已收盘的日子长期缓存;没收盘的那一天一律 partial |
 | `cn_shortline_theme_rotation` | 短线题材轮动(近 N 个交易日每个事件题材每天的涨停只数与当天名次、连续几天有涨停、几天进前三、隔几天回流;昨天还有今天没有的也列出) | CN | eastmoney+ths+calc | cn-public | none | - | 计算型端点:取数层确定性计算(非 calc DAG);信封结构同 cn_shortline_themes。题材按涨停原因串里的标签归组(滤掉国企改革、破净等属性词),同义不同名的标签分开算。某天涨停池或原因没取到按缺数(None)处理、标 partial,不当 0;东财涨停池只留约一个月,更早的日子会缺。days 3–10,默认 5(约 2×days 次请求)。已收盘的日子长期缓存;没收盘的那一天一律 partial |
 
-## 10 情绪(15)
+## 10 情绪(17)
 
 | id | 标题 | 市场 | 源 | 合规 | symbol_kind | 阶段 | 鉴权 / 备注 |
 |---|---|---|---|---|---|---|---|
@@ -140,6 +142,8 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `cn_shortline_turnover_top` | 某日沪深京 A 股成交额前 N(通达信盘后包,含收盘价、涨跌幅、名次;任意交易日可取) | CN | tdx+calc | cn-public | none | - | 计算型端点,替代 Vibe AStock v2.0.0 盯盘的「昨日成交前十」(VA 用东财列表接口当天收盘自己存快照,首日只能拿实时榜暂代)。date 缺省 = 最近一个盘后包已发布的交易日(当天 17 点后才有);只算沪深京 A 股号段(B 股、指数、基金、债券不算)。下载约 2.7MB、约 10 秒;已发布的日子结果不变、长期缓存。字段名与 em_turnover_rank 相同 |
 | `cn_shortline_bigcaps` | 大市值 A 股名单(总市值不低于门槛,默认 500 亿;新浪按总市值降序) | CN | sina | cn-public | none | - | 计算型端点,替代 Vibe AStock v2.0.0 盯盘的「500 亿大票」池(VA 用东财列表接口,09-22 起成片失败)。只出名单和总市值,价格涨跌由界面另取实时行情。每页 100 只,500 亿约 4 页、20 秒左右;盘中翻页期间排名在变,页边界附近个别票可能漏掉(重复已去掉)。缓存最多 1 小时 |
 | `sse_e_interaction` | 上证e互动问答(沪市公司) | CN | sse | cn-public | cn6 | - | 只服务沪市(60 / 68 / 900 开头),深市互动问答用 cninfo_irm;kind=answered(已答)/ questions(全部提问);投资者提问是不可信文本,只作线索。上游 a-stock-data §10 |
+| `cn_shortline_state` | 短线情绪周期状态机(六态:冰点/退潮/分歧/高潮/启动/发酵;加权 rank 分位合成 S + 候选态 + 非对称 T+1 确认,移植自开源复盘看板 v4c) | CN | eastmoney+calc | cn-public | none | - | 计算型端点,移植自 Vibe AStock v2.0.0 duanxian/emotion_state(数据层从本地缓存改为逐日调 daily_readings,读数口径不变)。铁律:候选态防御优先;退潮带纯区间捕获;转防御立即生效、转进攻需 T+1 一致(加仓要确认,减仓不等待)。样本 < 30 个交易日只描述不判定(baseline_ok=False)。⚠️ 每天约 4 次东财请求,默认 60 天窗口 ≈ 240 次,首次很慢;已收盘日子池子不变但端点内直调不走取数服务缓存,每次现算。days 20–120。没收盘的那一天一律 partial(不缓存) |
+| `cn_shortline_extra` | 盘外增强读数(开盘啦情绪值 / 短线侠涨停播报 / hhxg 题材热度榜;三路独立、口径各异,均只作主取数层的交叉参考) | CN | eastmoney+calc | cn-public | none | - | 计算型端点,移植自 Vibe AStock v2.0.0 duanxian/extra_sources。🔴 三家都只有**当下**:KPL 情绪按 Day 回显逐次核对、短线侠涨停播报仅当日实时(条目无日期字段、免费通道限流 ≥10 秒/次)、hhxg 仅最新一期(无历史路径);目标日不是今天时三块都按缺数如实报。与主层口径不同,证据字段一律 extra_ 前缀;一块挂了不影响另外两块(各自进 missing)。缓存最多 60 秒 |
 
 ## 9 期权(1)
 

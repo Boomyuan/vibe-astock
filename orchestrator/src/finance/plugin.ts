@@ -373,6 +373,14 @@ export const FINANCE_PLUGIN: Plugin = {
     perf: { label: "收益率", module: "backtest.portfolio_perf", requiresAgent: false, timeoutMs: 180_000 },
     // 找标的：搜索框联想和自选批量粘贴用，只读公开搜索接口、不落盘、不用模型。批量最多 30 个、东财限流每次约 1 秒。
     search: { label: "找标的", module: "backtest.symbol_search", requiresAgent: false, timeoutMs: 90_000 },
+    // 雷达三件套（盘中实战，python radar.cli，与 backtest/ 同一模式：JSON 进出、只读公开数据、不用模型 ⇒ 没接 AI 也能用）。
+    // 同一个 python 入口，靠请求体里的 action 分流：banker_scan=庄股扫描（单只约 10 秒、批量 ≤15 只，东财全局串行限速），
+    // radar_seats=席位聚合与次日溢价（要下通达信盘后包，约 3MB/天），radar_regime=指数牛熊（三条指数日线，几秒），
+    // radar_feed=财联社 + 华尔街见闻快讯（快讯页轮询用，几十秒一次）。
+    banker_scan: { label: "庄股扫描", module: "radar.cli", requiresAgent: false, timeoutMs: 300_000 },
+    radar_seats: { label: "席位雷达", module: "radar.cli", requiresAgent: false, timeoutMs: 180_000 },
+    radar_regime: { label: "牛熊周期", module: "radar.cli", requiresAgent: false, timeoutMs: 90_000 },
+    radar_feed: { label: "雷达快讯", module: "radar.cli", requiresAgent: false, timeoutMs: 60_000 },
   },
 
   /** 普通对话的资料召回:金融文档常见的类型词不算文件名主体;「研报」是明确指向资料库的说法(#39) */

@@ -21,6 +21,11 @@ export const router = createBrowserRouter([
       { path: "/watch", lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
       // 竞价与盘中在侧栏里是单独一项,地址写死(不用 :tab),侧栏和首页目录都认得出它
       { path: "/watch/intraday", lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
+      // 雷达(盘中实战):盘中快讯 / 席位雷达 / 庄股扫描 / 牛熊周期,一个页面四个分页;子页写死,侧栏与首页目录都认得出
+      { path: "/radar", lazy: async () => ({ Component: (await import("@/pages/Radar")).Radar }) },
+      { path: "/radar/seats", lazy: async () => ({ Component: (await import("@/pages/Radar")).Radar }) },
+      { path: "/radar/banker", lazy: async () => ({ Component: (await import("@/pages/Radar")).Radar }) },
+      { path: "/radar/regime", lazy: async () => ({ Component: (await import("@/pages/Radar")).Radar }) },
       { path: "/shortline", lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
       { path: "/shortline/:tab", lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
       { path: "/journal", lazy: async () => ({ Component: (await import("@/pages/Journal")).Journal }) },

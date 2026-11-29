@@ -7,6 +7,12 @@ export const HOME_FEATURE_GROUPS = [
     { to: "/watch", title: "实时动态", detail: "持仓自选、昨日梯队、大票与盘中异动，自动刷新" },
     { to: "/watch/intraday", title: "竞价与盘中", detail: "竞价强弱、全天情绪路径、昨晚条件的盘中读数" },
   ] },
+  { title: "雷达", detail: "盘中实战:快讯、席位、庄股、牛熊", features: [
+    { to: "/radar", title: "盘中快讯", detail: "财联社电报与华尔街见闻 7×24,按自选持仓打标;附重要信源地图" },
+    { to: "/radar/seats", title: "席位雷达", detail: "龙虎榜营业部聚合与知名席位次日溢价统计" },
+    { to: "/radar/banker", title: "庄股扫描", detail: "量价筹码的吸筹 / 洗盘 / 拉升 / 出货特征与妖股特征分" },
+    { to: "/radar/regime", title: "牛熊周期", detail: "指数年线判定的牛熊状态 × 短线情绪,按市况给观察清单" },
+  ] },
   { title: "复盘", detail: "收盘后回头看今天", features: [
     { to: "/shortline", title: "情绪复盘", detail: "赚钱效应、晋级率、亏钱效应与题材延续" },
     { to: "/daily-review", title: "每日复盘", detail: "盘面表现、资金、连板与涨停分档" },
